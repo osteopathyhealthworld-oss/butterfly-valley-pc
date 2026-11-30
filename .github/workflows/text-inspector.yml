@@ -1,17 +1,18 @@
-name: Text Inspector smoke test
+name: Text Inspector file input
 on:
   push:
     branches: ['tools/text-inspector']
     paths:
-      - 'tools/text-inspector/**'
-      - '.github/workflows/text-inspector.yml'
-  workflow_dispatch:
+      - 'tools/text-inspector/input/*.md'
+      - 'tools/text-inspector/input/*.txt'
 permissions:
   contents: read
 jobs:
-  smoke:
+  inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
     defaults:
       run:
         working-directory: tools/text-inspector
@@ -22,59 +23,28 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip install -r requirements.txt
-      - run: python detect.py --smoke > report.json
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: text-inspector-smoke
-          path: tools/text-inspector/report.json
-          retention-days: 1
-      - name: Inspect confidential draft if configured
-        if: success()
-        env:
-          TEXT_INSPECTOR_INPUT: ${{ secrets.TEXT_INSPECTOR_INPUT }}
-          HF_HUB_DISABLE_TELEMETRY: '1'
+      - name: Inspect public input files
         shell: bash
         run: |
-          set +x
-          if [[ -z "$TEXT_INSPECTOR_INPUT" ]]; then
-            echo "No input secret configured; smoke test only."
-            exit 0
+          set -uo pipefail
+          mkdir -p reports
+          shopt -s nullglob
+          files=(input/*.md input/*.txt)
+          if (( ${#files[@]} == 0 )); then
+            echo "No input files."
+            exit 1
           fi
-          # Never echo the manuscript or retain it as an artifact.
-          # Suppress errors that could contain fragments of the input.
-          printf '%s' "$TEXT_INSPECTOR_INPUT" | env -u TEXT_INSPECTOR_INPUT python detect.py > "$RUNNER_TEMP/inspector-raw.json" 2>/dev/null || true
-          unset TEXT_INSPECTOR_INPUT
-          python - <<'PY'
-          import json, os
-          from pathlib import Path
-          p = Path(os.environ["RUNNER_TEMP"]) / "inspector-raw.json"
-          try:
-              raw = json.loads(p.read_text(encoding="utf-8"))
-              safe = {"warning": "Uncalibrated classifier scores; not proof of authorship.",
-                      "models": {}, "errors": {}}
-              for name, result in raw.get("models", {}).items():
-                  safe["models"][name] = {
-                      "model": result["model"],
-                      "revision": result["revision"],
-                      "windows": [{"scores": {k: float(v) for k, v in w["scores"].items()}
-                                   for w in result["windows"]]}
-                  }
-              for name in raw.get("errors", {}):
-                  safe["errors"][name] = "Model inference failed"
-              if not safe["models"]:
-                  safe["errors"]["inference"] = "No classifier results"
-              Path("draft-scores.json").write_text(json.dumps(safe, indent=2), encoding="utf-8")
-              print(json.dumps(safe, indent=2))
-          except Exception:
-              raise SystemExit("Unable to extract classifier scores; no draft content printed.")
-          finally:
-              p.unlink(missing_ok=True)
-          PY
-      - name: Upload scores only
-        if: success() && hashFiles('tools/text-inspector/draft-scores.json') != ''
+          status=0
+          for file in "${files[@]}"; do
+            name="$(basename "$file")"
+            python detect.py "$file" > "reports/$name.json" || status=1
+            cat "reports/$name.json"
+          done
+          exit "$status"
+      - name: Upload reports
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: text-inspector-draft-scores
-          path: tools/text-inspector/draft-scores.json
+          name: text-inspector-reports
+          path: tools/text-inspector/reports/*.json
           retention-days: 1
