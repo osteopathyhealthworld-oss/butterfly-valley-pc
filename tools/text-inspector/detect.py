@@ -61,8 +61,9 @@ def classify(model_id, texts):
                         verbose=False)["input_ids"]
         chunks = []
         for offset in range(0, len(ids), window):
-            batch = tokenizer.prepare_for_model(ids[offset:offset+window],
-                        return_tensors="pt", return_attention_mask=True, return_token_type_ids=False)
+            tokens = tokenizer.build_inputs_with_special_tokens(ids[offset:offset+window])
+            input_ids = torch.tensor([tokens], dtype=torch.long)
+            batch = {"input_ids": input_ids, "attention_mask": torch.ones_like(input_ids)}
             with torch.inference_mode():
                 logits = model(**batch).logits[0]
                 scores = torch.softmax(logits, dim=-1).tolist()
