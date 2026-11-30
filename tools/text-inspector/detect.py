@@ -13,6 +13,10 @@ MODELS = {
     "tmr": "Oxidane/tmr-ai-text-detector",
     "fakespot": "fakespot-ai/roberta-base-ai-text-detection-v1",
 }
+REVISIONS = {
+    "Oxidane/tmr-ai-text-detector": "0ceddea903015ef99cbaa040a4d8a216aed9c683",
+    "fakespot-ai/roberta-base-ai-text-detection-v1": "f9cdb14d1f8b105f597d80fa7b56f20c6ea0e9db",
+}
 SAMPLES = {
     "public_domain": (
         "It is a truth universally acknowledged, that a single man in possession "
@@ -42,9 +46,12 @@ def diagnostics(text):
 def classify(model_id, texts):
     import torch
     from transformers import AutoTokenizer, AutoModelForSequenceClassification
-    tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=False)
+    revision = REVISIONS[model_id]
+    tokenizer = AutoTokenizer.from_pretrained(model_id, revision=revision, trust_remote_code=False)
     model = AutoModelForSequenceClassification.from_pretrained(
-        model_id, trust_remote_code=False, use_safetensors=True).eval()
+        model_id, revision=revision, trust_remote_code=False, use_safetensors=True).eval()
+    if {int(k): str(v).lower() for k, v in model.config.id2label.items()} != {0: "human", 1: "ai"}:
+        raise ValueError("Unexpected class labels; refuse to interpret scores.")
     limit = min(int(tokenizer.model_max_length), 512)
     # Reserve room for special tokens, split long documents into nonoverlapping windows.
     window = limit - tokenizer.num_special_tokens_to_add(pair=False)
@@ -55,7 +62,7 @@ def classify(model_id, texts):
         chunks = []
         for offset in range(0, len(ids), window):
             batch = tokenizer.prepare_for_model(ids[offset:offset+window],
-                        return_tensors="pt", return_attention_mask=True)
+                        return_tensors="pt", return_attention_mask=True, return_token_type_ids=False)
             with torch.inference_mode():
                 logits = model(**batch).logits[0]
                 scores = torch.softmax(logits, dim=-1).tolist()
@@ -63,7 +70,7 @@ def classify(model_id, texts):
                       for i, v in enumerate(scores)}
             chunks.append({"token_count": len(ids[offset:offset+window]),
                            "scores": labels})
-        out[name] = {"model": model_id, "token_count": len(ids), "windows": chunks}
+        out[name] = {"model": model_id, "revision": revision, "token_count": len(ids), "windows": chunks}
     return out
 
 def main():
@@ -71,6 +78,7 @@ def main():
     parser.add_argument("file", nargs="?", help="UTF-8 text file; omit to read stdin")
     parser.add_argument("--smoke", action="store_true", help="Run two non-confidential examples")
     parser.add_argument("--model", choices=["all", *MODELS], default="all")
+    parser.add_argument("--stats-only", action="store_true", help="Compute descriptive text statistics without ML models")
     args = parser.parse_args()
     if args.smoke:
         texts = SAMPLES
@@ -82,6 +90,10 @@ def main():
     report = {"warning": "Uncalibrated classifier scores; not proof of authorship. "
                          "Short, edited, academic and non-native English texts may be misclassified.",
               "text_statistics": {k: diagnostics(t) for k, t in texts.items()}, "models": {}, "errors": {}}
+    if args.stats_only:
+        report["warning"] = "Descriptive statistics only; no AI classification was run."
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return 0
     selected = MODELS if args.model == "all" else {args.model: MODELS[args.model]}
     for key, model_id in selected.items():
         try:
