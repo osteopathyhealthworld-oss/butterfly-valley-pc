@@ -27,8 +27,8 @@ The first model run downloads about 1 GB of weights in total. The manuscript is 
 
 `python detect.py --stats-only your-draft.txt` computes descriptive statistics without third-party dependencies. This is not an AI detector.
 
-## GitHub Actions
+## GitHub Actions: public file input
 
-The branch-specific workflow runs only on pushes affecting the inspector. It tests the two non-confidential examples included in the script. It does not accept or publish manuscripts. A successful smoke test proves only that the model inference works, not that the classifications are accurate. Check the Actions tab for logs and the JSON artifact.
+Add or update a UTF-8 .md or .txt file inside `tools/text-inspector/input/` on the `tools/text-inspector` branch. The push workflow examines the input files and writes JSON reports under the `text-inspector-reports` artifact. No secret is required. Check the Actions tab for the run and its status.
 
-Never commit private drafts to this public repository or supply them as public workflow inputs. Run those locally.
+**Public repository: only submit texts you are willing to publish.** The input files and commit history are public, and the reports are public too. For unpublished manuscripts use local execution or an isolated workflow in a private repository, subject to the private Actions allowance. The public-domain control file is from Jane Austen, Pride and Prejudice (1813), chapter 1. Its classification is a smoke test, not a validation study.
