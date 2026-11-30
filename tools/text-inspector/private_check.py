@@ -10,6 +10,7 @@ import re
 import sys
 import time
 import urllib.request
+import zlib
 from pathlib import Path
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -36,7 +37,7 @@ def receive():
     owner = os.environ["GITHUB_REPOSITORY_OWNER"].lower()
     prefix = "TEXT_INSPECTOR_ENVELOPE:" + RUN + "\n"
     url = f"https://api.github.com/repos/{repo}/issues/{pr}/comments?per_page=100"
-    deadline = time.monotonic() + 210
+    deadline = time.monotonic() + 480
     while time.monotonic() < deadline:
         req = urllib.request.Request(url, headers={
             "Authorization": "Bearer " + os.environ["GH_TOKEN"],
@@ -67,7 +68,7 @@ def inspect():
                          label=RUN.encode("ascii")))
         data = AESGCM(aes).decrypt(base64.b64decode(envelope["nonce"], validate=True),
             base64.b64decode(envelope["ciphertext"], validate=True), RUN.encode("ascii"))
-        texts = json.loads(data)
+        texts = json.loads(zlib.decompress(data) if envelope.get("compressed") else data)
         if not isinstance(texts, dict) or not 1 <= len(texts) <= 16:
             raise ValueError("Invalid sample collection")
         for label, value in texts.items():
