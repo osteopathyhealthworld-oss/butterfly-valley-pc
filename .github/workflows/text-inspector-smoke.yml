@@ -6,6 +6,12 @@ on:
     paths:
       - 'tools/text-inspector/**'
       - '.github/workflows/text-inspector-smoke.yml'
+  pull_request:
+    branches:
+      - tools/text-inspector-test-base
+    paths:
+      - 'tools/text-inspector/**'
+      - '.github/workflows/text-inspector-smoke.yml'
   workflow_dispatch:
 permissions:
   contents: read
