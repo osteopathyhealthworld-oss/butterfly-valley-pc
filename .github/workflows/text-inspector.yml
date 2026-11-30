@@ -29,3 +29,52 @@ jobs:
           name: text-inspector-smoke
           path: tools/text-inspector/report.json
           retention-days: 1
+      - name: Inspect confidential draft if configured
+        if: success()
+        env:
+          TEXT_INSPECTOR_INPUT: ${{ secrets.TEXT_INSPECTOR_INPUT }}
+          HF_HUB_DISABLE_TELEMETRY: '1'
+        shell: bash
+        run: |
+          set +x
+          if [[ -z "$TEXT_INSPECTOR_INPUT" ]]; then
+            echo "No input secret configured; smoke test only."
+            exit 0
+          fi
+          # Never echo the manuscript or retain it as an artifact.
+          # Suppress errors that could contain fragments of the input.
+          printf '%s' "$TEXT_INSPECTOR_INPUT" | env -u TEXT_INSPECTOR_INPUT python detect.py > "$RUNNER_TEMP/inspector-raw.json" 2>/dev/null || true
+          unset TEXT_INSPECTOR_INPUT
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path(os.environ["RUNNER_TEMP"]) / "inspector-raw.json"
+          try:
+              raw = json.loads(p.read_text(encoding="utf-8"))
+              safe = {"warning": "Uncalibrated classifier scores; not proof of authorship.",
+                      "models": {}, "errors": {}}
+              for name, result in raw.get("models", {}).items():
+                  safe["models"][name] = {
+                      "model": result["model"],
+                      "revision": result["revision"],
+                      "windows": [{"scores": {k: float(v) for k, v in w["scores"].items()}
+                                   for w in result["windows"]]}
+                  }
+              for name in raw.get("errors", {}):
+                  safe["errors"][name] = "Model inference failed"
+              if not safe["models"]:
+                  safe["errors"]["inference"] = "No classifier results"
+              Path("draft-scores.json").write_text(json.dumps(safe, indent=2), encoding="utf-8")
+              print(json.dumps(safe, indent=2))
+          except Exception:
+              raise SystemExit("Unable to extract classifier scores; no draft content printed.")
+          finally:
+              p.unlink(missing_ok=True)
+          PY
+      - name: Upload scores only
+        if: success() && hashFiles('tools/text-inspector/draft-scores.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: text-inspector-draft-scores
+          path: tools/text-inspector/draft-scores.json
+          retention-days: 1
